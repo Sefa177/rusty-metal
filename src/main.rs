@@ -1,3 +1,5 @@
+// Rusty Metal - UCI Chess Engine
+// Copyright (C) 2027 Sefa Burnaz (Sefa177) - Licensed under AGPL-3.0-or-later
 mod eval;
 mod search;
 
@@ -28,7 +30,7 @@ fn main() {
 
         match tokens[0] {
             "uci" => {
-                println!("id name Rusty Metal 1.0");
+                println!("id name Rusty Metal 1.1");
                 println!("id author Sefa177");
                 println!("option name Hash type spin default 64 min 1 max 1024");
                 println!("option name MultiPV type spin default 1 min 1 max 10");

@@ -1,3 +1,5 @@
+// Rusty Metal - UCI Chess Engine
+// Copyright (C) 2027 Sefa Burnaz (Sefa177) - Licensed under AGPL-3.0-or-later
 use shakmaty::{Bitboard, Chess, Color, Position, Role, Square};
 
 const MG_VAL: [i32; 6] = [82, 337, 365, 477, 1025, 0];
@@ -136,6 +138,63 @@ const KING_EG: [i32; 64] = [
     -53, -34, -21, -11, -28, -14, -24, -43,
 ];
 
+const FILE_A: u64 = 0x0101_0101_0101_0101;
+const PASSED_MG: [i32; 8] = [0, 5, 10, 15, 30, 55, 90, 0];
+const PASSED_EG: [i32; 8] = [0, 10, 20, 40, 70, 120, 200, 0];
+
+// Bitboard'lar tarafın kendi bakışından verilir (Siyah için swap_bytes ile çevrilmiş).
+fn positional(own: u64, their: u64, rooks: u64, king: u64) -> (i32, i32) {
+    let (mut mg, mut eg) = (0, 0);
+    let adjacent = |file: u64| ((file << 1) & !FILE_A) | ((file >> 1) & !(FILE_A << 7));
+
+    for f in 0..8 {
+        let extra = ((own & (FILE_A << f)).count_ones() as i32 - 1).max(0);
+        mg -= 10 * extra;
+        eg -= 18 * extra;
+    }
+
+    let mut pawns = own;
+    while pawns != 0 {
+        let sq = pawns.trailing_zeros();
+        pawns &= pawns - 1;
+        let rank = sq / 8;
+        let file = FILE_A << (sq % 8);
+        if own & adjacent(file) == 0 {
+            mg -= 12;
+            eg -= 15;
+        }
+        let ahead = !0u64 << (8 * (rank + 1));
+        if their & (file | adjacent(file)) & ahead == 0 {
+            mg += PASSED_MG[rank as usize];
+            eg += PASSED_EG[rank as usize];
+        }
+    }
+
+    let mut r = rooks;
+    while r != 0 {
+        let file = FILE_A << (r.trailing_zeros() % 8);
+        r &= r - 1;
+        if (own | their) & file == 0 {
+            mg += 20;
+            eg += 15;
+        } else if own & file == 0 {
+            mg += 10;
+            eg += 8;
+        }
+    }
+
+    // Rok yapmış şahın önündeki piyon kalkanı (2. ve 3. yatay)
+    let k = king.trailing_zeros();
+    let (rank, f) = (k / 8, k % 8);
+    if rank <= 1 && !(3..=4).contains(&f) {
+        let file = FILE_A << f;
+        let front = (file | adjacent(file)) & 0x00FF_FF00 & (!0u64 << (8 * (rank + 1)));
+        mg += 10 * (own & front).count_ones() as i32;
+    }
+
+    (mg, eg)
+}
+
 #[inline(always)]
 fn psqt(role_idx: usize, sq: Square, color: Color) -> (i32, i32) {
     let s = sq as usize;
@@ -191,6 +250,26 @@ pub fn evaluate(pos: &Chess) -> i32 {
     if (board.by_role(Role::Bishop) & board.by_color(Color::Black)).count() >= 2 {
         mg[1] += 30;
         eg[1] += 48;
+    }
+
+    let pawns = board.by_role(Role::Pawn);
+    let rooks = board.by_role(Role::Rook);
+    let kings = board.by_role(Role::King);
+    let white = board.by_color(Color::White);
+    let black = board.by_color(Color::Black);
+    let (wp, bp) = ((pawns & white).0, (pawns & black).0);
+    let sides = [
+        positional(wp, bp, (rooks & white).0, (kings & white).0),
+        positional(
+            bp.swap_bytes(),
+            wp.swap_bytes(),
+            (rooks & black).0.swap_bytes(),
+            (kings & black).0.swap_bytes(),
+        ),
+    ];
+    for (c, (pmg, peg)) in sides.into_iter().enumerate() {
+        mg[c] += pmg;
+        eg[c] += peg;
     }
 
     let mg_score = mg[0] - mg[1];

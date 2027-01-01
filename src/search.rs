@@ -1,3 +1,5 @@
+// Rusty Metal - UCI Chess Engine
+// Copyright (C) 2027 Sefa Burnaz (Sefa177) - Licensed under AGPL-3.0-or-later
 use crate::eval::evaluate;
 use shakmaty::uci::UciMove;
 use shakmaty::zobrist::{Zobrist64, ZobristHash};
@@ -186,8 +188,8 @@ impl Searcher {
         }
 
         let in_check = pos.is_check();
+        let stand_pat = if in_check { -INF } else { evaluate(pos) };
         if !in_check {
-            let stand_pat = evaluate(pos);
             if stand_pat >= beta {
                 return beta;
             }
@@ -203,7 +205,13 @@ impl Searcher {
         let mut moves = if in_check {
             pos.legal_moves()
         } else {
-            pos.capture_moves()
+            let mut noisy = pos.capture_moves();
+            noisy.extend(
+                pos.promotion_moves()
+                    .into_iter()
+                    .filter(|m| !m.is_capture() && m.promotion() == Some(Role::Queen)),
+            );
+            noisy
         };
 
         if moves.is_empty() {
@@ -219,7 +227,6 @@ impl Searcher {
             // Delta pruning: kayıp taş alışlarını atla
             if !in_check && mv.promotion().is_none() {
                 if let Some(cap) = mv.capture() {
-                    let stand_pat = evaluate(pos);
                     if stand_pat + Self::role_value(cap) + 200 < alpha {
                         continue;
                     }
@@ -264,7 +271,7 @@ impl Searcher {
         }
 
         let in_check = pos.is_check();
-        if in_check {
+        if in_check && ply < (depth as usize) * 2 {
             depth += 1;
         }
 
@@ -488,7 +495,7 @@ impl Searcher {
         if legal.is_empty() {
             return None;
         }
-        if legal.len() == 1 {
+        if legal.len() == 1 && limits.movetime.is_some() {
             let only = legal[0].clone();
             let uci_str = UciMove::from_standard(&only).to_string();
             let ev = evaluate(root);
@@ -555,15 +562,36 @@ impl Searcher {
                                 history_keys,
                             )
                         } else {
+                            let reduction = if idx >= 3
+                                && depth >= 3
+                                && !root.is_check()
+                                && !mv.is_capture()
+                                && mv.promotion().is_none()
+                            {
+                                1 + ((idx / 8) as u8).min(2)
+                            } else {
+                                0
+                            };
                             let mut s = -self.negamax(
                                 &next_pos,
-                                depth - 1,
+                                (depth - 1).saturating_sub(reduction),
                                 -cur_alpha - 1,
                                 -cur_alpha,
                                 1,
                                 true,
                                 history_keys,
                             );
+                            if s > cur_alpha && reduction > 0 {
+                                s = -self.negamax(
+                                    &next_pos,
+                                    depth - 1,
+                                    -cur_alpha - 1,
+                                    -cur_alpha,
+                                    1,
+                                    true,
+                                    history_keys,
+                                );
+                            }
                             if s > cur_alpha && s < beta {
                                 s = -self.negamax(
                                     &next_pos,
@@ -611,6 +639,10 @@ impl Searcher {
                 if let Some(bm) = best_mv {
                     if pv_idx == 0 {
                         prev_score = best_score;
+                    }
+                    if excluded.is_empty() {
+                        self.tt
+                            .store(key, depth, best_score, Bound::Exact, Some(bm.clone()));
                     }
                     excluded.push(bm.clone());
                     let mut next_pos = root.clone();
